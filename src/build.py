@@ -39,10 +39,11 @@ PREVIEW = False  # переключается в main() на время сбор
 PH = re.compile(r"\{\{(.+?)\}\}")
 NB = " "
 _SHORT = re.compile(r"(?<![\w-])([ВвКкСсИиАаОоУу]|[Вв]о|[Нн]а|[Сс]о|[Кк]о|[Оо]б|[Пп]о|[Зз]а|[Ии]з|[Оо]т|[Дд]о|[Нн]е|[Нн]и|[Нн]о|[Дд]ля|[Пп]ри|[Бб]ез|[Ии]ли)\s+(?=\S)")
-_UNIT = re.compile(r"(\d\+?)\s+(?=(?:\d{3}(?!\d)|год|лет|мес|час|мин|дн|В(?!\w)|мА|тыс|млн|руб|модул|шт|км|%))")
+_UNIT = re.compile(r"(\d\+?)\s+(?=(?:\d{3}(?!\d)|год|лет|мес|час|мин|дн|В(?!\w)|мА|тыс|млн|руб|₽|модул|шт|км|%))")
 _PHONE = re.compile(r"\+7[  ]\d{3}[  ]\d{3}-\d{2}-\d{2}")
 _HYPH = re.compile(r"(?<![\w-])(\w+-\w+)(?![\w-])")
 _NUMHYPH = re.compile(r"(?<![\w-])\d+-[а-яё]+")
+_RANGE = re.compile(r"(?<![\w.,-])\d+(?:[  ]\d{3})*(?:,\d+)?[–-]\d+(?:[  ]\d{3})*(?:,\d+)?(?![\w-])")  # 100–150, 273,6–288
 
 
 def typo(s):
@@ -56,19 +57,80 @@ def t(s):
     s = typo(html.escape(str(s or ""), quote=False))
     s = _PHONE.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
     s = _NUMHYPH.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
+    s = _RANGE.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
     return PH.sub(lambda m: '<mark class="ph" title="Уточнить у мастера">%s</mark>' % m.group(1), s)
+
+
+def typo_head(s):
+    """Как typo(), но предлог не приклеивается к длинному слову: «на восстановленную» одной строкой
+    в узкую колонку не помещается, а заголовку перенос после предлога не вредит."""
+    def glue(m):
+        # однобуквенный предлог или союз в конце строки режет глаз, его приклеиваем всегда;
+        # двух- и трёхбуквенные только к коротким словам
+        nxt = re.match(r"[\w-]+", s[m.end():])
+        limit = {1: 99, 2: 10}.get(len(m.group(1)), 8)
+        return m.group(1) + (NB if not nxt or len(nxt.group(0)) <= limit else " ")
+    return _UNIT.sub(lambda m: m.group(1) + NB, _SHORT.sub(glue, s))
 
 
 def head(s):
     """Заголовок: [текст в квадратных скобках] красится оранжевым, короткие слова через дефис не рвутся."""
-    s = typo(html.escape(str(s or ""), quote=False))
+    s = typo_head(html.escape(str(s or ""), quote=False))
     s = _HYPH.sub(lambda m: '<span class="nw">%s</span>' % m.group(1) if len(m.group(1)) <= 16 else m.group(1), s)
+    s = _RANGE.sub(lambda m: m.group(0) if m.group(0).count("-") else '<span class="nw">%s</span>' % m.group(0), s)
     s = re.sub(r"\[(.+?)\]", r"<em>\1</em>", s)
     return PH.sub(lambda m: '<mark class="ph">%s</mark>' % m.group(1), s)
 
 
 def plain(s):
     return re.sub(r"[\[\]]", "", PH.sub(lambda m: m.group(1), str(s or "")))
+
+
+# ---------------------------------------------------------------- заголовки по ширине колонки
+# Заголовки набраны сверхузким шрифтом в верхнем регистре. Длинное русское слово («ВОССТАНОВЛЕННУЮ»)
+# в узкой колонке шире самой колонки, и буквы обрезаются. Поэтому сборщик считает ширину самого длинного
+# неразрывного куска заголовка в em и отдаёт её стилям в переменной --lw, а стили берут
+# font-size = min(обычный размер, ширина колонки / --lw). Так слово всегда помещается целиком.
+# Ширины символов Sofia Sans Extra Condensed 900 в тысячных долях em.
+DISPLAY_W = {
+    "A": 463, "B": 440, "C": 468, "D": 469, "E": 395, "F": 389, "G": 473, "H": 480, "I": 216,
+    "J": 216, "K": 462, "L": 361, "M": 582, "N": 481, "O": 472, "P": 421, "Q": 472, "R": 452,
+    "S": 408, "T": 404, "U": 472, "V": 464, "W": 645, "X": 446, "Y": 446, "Z": 404, "А": 463,
+    "Б": 437, "В": 440, "Г": 341, "Д": 508, "Е": 395, "Ё": 395, "Ж": 682, "З": 432, "И": 478,
+    "Й": 478, "К": 462, "Л": 457, "М": 582, "Н": 480, "О": 472, "П": 477, "Р": 421, "С": 468,
+    "Т": 404, "У": 457, "Ф": 605, "Х": 446, "Ц": 512, "Ч": 462, "Ш": 647, "Щ": 679, "Ъ": 494,
+    "Ы": 643, "Ь": 427, "Э": 454, "Ю": 672, "Я": 445, "0": 439, "1": 383, "2": 398, "3": 411,
+    "4": 455, "5": 417, "6": 438, "7": 409, "8": 442, "9": 437, " ": 126, "-": 343, "–": 518,
+    "—": 613, "+": 420, ".": 247, ",": 269, ":": 237, ";": 257, "!": 242, "?": 381, "(": 218,
+    ")": 218, "/": 331, "%": 677, "№": 714, "«": 444, "»": 444, "\"": 372, "'": 187, "&": 473,
+    "·": 257,
+}
+_TAG = re.compile(r"<[^>]+>")
+_NWSPAN = re.compile(r'<span class="nw">(.*?)</span>', re.S)
+_SOFT = re.compile(r"(?<=[-–—])(?=[^\W\d_])")  # после дефиса перед буквой браузер может перенести строку
+
+
+def lw(*fragments, track=0.005, whole=False):
+    """Ширина самого длинного неразрывного куска в em, с запасом 2 %. Принимает готовые куски HTML.
+    whole=True меряет каждый кусок целиком, одной строкой, без переносов."""
+    best = 0.0
+    for fr in fragments:
+        fr = _NWSPAN.sub(lambda m: m.group(1).replace(" ", NB).replace("-", "\u2011"), str(fr or ""))
+        text = html.unescape(_TAG.sub("", fr)).upper()
+        if whole:
+            parts = [re.sub(r"\s+", " ", text.replace(NB, " ")).strip()]
+        else:
+            parts = [part for chunk in re.split(r"[ \n\t]+", text) for part in _SOFT.split(chunk)]
+        for part in parts:
+            w = sum(DISPLAY_W.get("-" if ch == "\u2011" else " " if ch == NB else ch, 560) for ch in part) / 1000 + track * len(part)
+            best = max(best, w)
+    return round(best * 1.02 + 0.005, 2) if best else 0
+
+
+def lw_style(*fragments, name="--lw", track=0.005, whole=False):
+    """Атрибут style с переменной --lw для заголовка или группы заголовков."""
+    v = lw(*fragments, track=track, whole=whole)
+    return ' style="%s:%s"' % (name, ("%.2f" % v).rstrip("0").rstrip(".")) if v else ""
 
 
 def attr(s):
@@ -85,6 +147,15 @@ def price(s):
     if m:
         return '<mark class="ph ph--chip" title="%s">уточнить</mark>' % html.escape(m.group(1), quote=True)
     return t(s)
+
+
+def price_row(name, note, value):
+    """Строка прайса. Если цена длинная («15 000–25 000 ₽», «по договорённости»), на телефоне она встаёт
+    отдельной строкой под названием: в узкой правой колонке её пришлось бы рвать посреди слова."""
+    pr = price(value)
+    text = html.unescape(_TAG.sub("", _NWSPAN.sub(lambda m: m.group(1).replace(" ", NB), pr)))
+    long_ = max((len(c) for c in text.split(" ")), default=0) > 11 or len(text) > 26
+    return '<li%s><b>%s</b><span>%s</span><div class="p">%s</div></li>' % (' class="is-long"' if long_ else "", t(name), t(note), pr)
 
 
 def href(slug):
@@ -240,10 +311,9 @@ def header(cur):
 <button class="burger" type="button" data-menu-open aria-expanded="false" aria-controls="menu"><i></i><span>Меню</span></button>
 </div>
 </header>
-<div class="menu" id="menu" role="dialog" aria-modal="true" aria-label="Меню" hidden>
+<div class="menu" id="menu" role="dialog" aria-label="Меню" hidden>
 <div class="menu__top"><a class="logo" href="index.html">{LOGO}</a><button class="menu__close" type="button" data-menu-close aria-label="Закрыть меню">×</button></div>
 <nav class="menu__nav" aria-label="Разделы сайта">{"".join(menu)}<div class="menu__flat">{flat}</div></nav>
-<div class="menu__cta"><a class="btn btn--hv" href="{TEL}">{ICON["phone"]}{t(cfg["phone_display"])}</a><a class="btn btn--wa" href="{wa(cur)}" target="_blank" rel="noopener">{ICON["wa"]}Написать в WhatsApp</a></div>
 </div>'''
 
 
@@ -310,7 +380,7 @@ def lead_form(slug):
 <form class="form" id="lead" data-wa="{attr(cfg["whatsapp"])}" novalidate>
 <p class="form__t">Или опишите задачу здесь</p>
 <label for="f-name">Как к вам обращаться<input id="f-name" name="name" autocomplete="name" placeholder="Имя"></label>
-<label for="f-car">Автомобиль<input id="f-car" name="car" placeholder="Например, BMW X5 2020 года"></label>
+<label for="f-car">Автомобиль<input id="f-car" name="car" placeholder="Например, BMW X5 2020"></label>
 <label for="f-topic">Что нужно<select id="f-topic" name="topic">{opts}</select></label>
 <label for="f-msg">Что происходит<textarea id="f-msg" name="msg" placeholder="Например: три недели стояла на паркинге и не открывается"></textarea></label>
 <button class="btn btn--wa btn--wide" type="submit">{ICON["wa"]}Отправить в WhatsApp</button>
@@ -340,8 +410,10 @@ def hero_bg(key, eager=True):
 def tiles(items, kv=("v", "k")):
     if not items:
         return ""
-    lis = "".join('<li><span class="v">%s</span><span class="k">%s</span></li>' % (price(x[kv[0]]), t(x[kv[1]])) for x in items)
-    return '<div class="wrap"><ul class="tiles">%s</ul></div>' % lis
+    vals = [price(x[kv[0]]) for x in items]
+    lis = "".join('<li><span class="v">%s</span><span class="k">%s</span></li>' % (v, t(x[kv[1]])) for v, x in zip(vals, items))
+    fit = lw_style(*[v for v in vals if 'class="ph' not in v], track=0.01)
+    return '<div class="wrap"><ul class="tiles"%s>%s</ul></div>' % (fit, lis)
 
 
 HS = [92, 95, 90, 94, 96, 91, 93, 95, 89, 94, 92, 96, 90, 93, 95, 91, 54, 94, 92, 96, 90, 93, 95, 89, 94, 91, 95, 92]
@@ -359,13 +431,16 @@ def hero(d, tiles_html="", plain_hero=False):
     has = key in IMGMETA
     bul = "".join("<li><span>%s</span></li>" % t(b) for b in d.get("hero_bullets", []))
     eyebrow = '<p class="eyebrow">%s</p>' % t(d["eyebrow"]) if d.get("eyebrow") else ""
+    # на странице контактов номер виден сразу, текстом: на телефоне кнопки первого экрана убраны в нижнюю панель
+    tel = '<a class="bigtel bigtel--hero" href="%s">%s</a>' % (TEL, t(cfg["phone_display"])) if slug == "kontakty" else ""
     return f'''<section class="hero{" hero--img" if has else " hero--plain"}">
 {hero_bg(key) if has else ornament()}
 <div class="wrap hero__in hero__in--one"><div>
 {crumbs(slug)}
 {eyebrow}
-<h1>{head(d["h1"])}</h1>
+<h1{lw_style(head(d["h1"]))}>{head(d["h1"])}</h1>
 <p class="lead">{t(d.get("lead", ""))}</p>
+{tel}
 {'<ul class="hero__bul">%s</ul>' % bul if bul else ""}
 {cta(slug)}
 </div></div>
@@ -446,7 +521,11 @@ def render_sections(d):
         if ty == "text":
             fact = ""
             if s.get("fact"):
-                fact = '<div class="fact"><b>%s</b><span>%s</span></div>' % (t(s["fact"].get("value")), t(s["fact"].get("label")))
+                val = t(s["fact"].get("value"))
+                # короткое значение («100–150 тыс. руб.») ставим одной строкой, чтобы «руб.» не падало вниз;
+                # длинное пусть переносится, тогда считаем только самый длинный кусок
+                fit = lw_style(val, track=0.01, whole=lw(val, track=0.01, whole=True) <= 8)
+                fact = '<div class="fact"%s><b>%s</b><span>%s</span></div>' % (fit, val, t(s["fact"].get("label")))
             body = '<div class="prose">%s%s</div>' % ("".join("<p>%s</p>" % t(p) for p in s.get("paragraphs", [])), fact)
             out.append('<section class="sec%s" id="%s"><div class="wrap split">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         elif ty == "list":
@@ -460,19 +539,19 @@ def render_sections(d):
         elif ty == "compare":
             def side(x):
                 return "<div><h3>%s</h3><ul>%s</ul></div>" % (t(x.get("title")), "".join("<li><span>%s</span></li>" % t(v) for v in x.get("items", [])))
-            body = '<div class="cmp">%s%s</div>' % (side(s["left"]), side(s["right"]))
+            body = '<div class="cmp"%s>%s%s</div>' % (
+                lw_style(t(s["left"].get("title")), t(s["right"].get("title")), track=0.01), side(s["left"]), side(s["right"]))
             out.append('<section class="sec%s" id="%s"><div class="wrap">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         elif ty == "table":
             cols = s.get("columns", [])
             thead = "".join("<th>%s</th>" % t(c) for c in cols)
             rows = "".join("<tr>%s</tr>" % "".join(
-                '<td data-label="%s">%s</td>' % (attr(cols[k]) if k < len(cols) else "", t(c)) for k, c in enumerate(r)) for r in s.get("rows", []))
+                '<td data-label="%s"><span>%s</span></td>' % (attr(cols[k]) if k < len(cols) else "", t(c)) for k, c in enumerate(r)) for r in s.get("rows", []))
             note = '<p class="note">%s</p>' % t(s["note"]) if s.get("note") else ""
             body = '<div class="tbl"><table><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>%s' % (thead, rows, note)
             out.append('<section class="sec%s" id="%s"><div class="wrap">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         elif ty == "prices":
-            rows = "".join('<li><b>%s</b><span>%s</span><div class="p">%s</div></li>' % (
-                t(x.get("name")), t(x.get("note")), price(x.get("price"))) for x in s.get("items", []))
+            rows = "".join(price_row(x.get("name"), x.get("note"), x.get("price")) for x in s.get("items", []))
             note = '<p class="note">%s</p>' % t(s["note"]) if s.get("note") else ""
             body = '<div><ul class="rows rows--price">%s</ul>%s%s</div>' % (rows, note, cta(slug, " cta-row--light"))
             out.append('<section class="sec%s" id="%s"><div class="wrap split">%s%s</div></section>' % (bg, sid, sec_head(s), body))
@@ -517,18 +596,22 @@ def build_hub(d):
         key = IMG.get(c["slug"])
         pic = img(key, sizes="(min-width:760px) 45vw, 100vw") if key in IMGMETA else ""
         bul = "".join("<li><span>%s</span></li>" % t(b) for b in c.get("bullets", []))
+        pv = price(c.get("price"))
+        if not pv.startswith("<mark"):  # настоящая цена одним куском: подпись и цена стоят в flex-строке
+            pv = '<span class="kid__pv">%s</span>' % pv
         kids.append(f'''<a class="kid" href="{href(c["slug"])}">
 <div class="kid__img">{pic}<span class="kid__n">{i + 1:02d}</span></div>
 <div class="kid__body"><h3>{head(c["title"])}</h3><p>{t(c["text"])}</p><ul>{bul}</ul>
-<div class="kid__foot"><span class="kid__price">Цена {price(c.get("price"))}</span><span class="more">Подробнее</span></div></div>
+<div class="kid__foot"><span class="kid__price">Цена {pv}</span><span class="more">Подробнее</span></div></div>
 </a>''')
+    kids_fit = lw_style(*[head(c["title"]) for c in d.get("children", [])])
     sits = "".join('<a href="%s"><b>%s</b><span>%s</span></a>' % (href(s["slug"]), t(s["q"]), t(s["a"]))
                    for s in d.get("situations", []) if s.get("slug") in PAGES)
     about = d.get("about", {})
     body = f'''{hero(d, tiles(d.get("facts")))}
 <section class="sec" id="uslugi"><div class="wrap">
 <div class="sec__head"><p class="eyebrow">{t(NAMES[slug])}</p><h2>{head(HUB_H2.get(slug, "Услуги направления"))}</h2></div>
-<div class="kids">{"".join(kids)}</div>
+<div class="kids"{kids_fit}>{"".join(kids)}</div>
 </div></section>
 <section class="sec sec--card" id="situacii"><div class="wrap">
 <div class="sec__head"><p class="eyebrow">С чем приходят</p><h2>{head("Узнали свою ситуацию?")}</h2><p>{t("Нажмите на неё и попадёте на страницу с подробностями.")}</p></div>
@@ -551,7 +634,7 @@ def build_home(d):
     door_img = {"gibridy": "hybrid", "akkumulyatory": "agm", "vskrytie-i-klyuchi": "keyhand", "vyezdnaya-pomoshch": "mobile"}
     doors = []
     for i, x in enumerate(d.get("doors", [])):
-        links = "".join('<a href="%s">%s</a>' % (href(l["slug"]), t(l["t"])) for l in x.get("links", []))
+        links = "".join('<a href="%s"><span>%s</span></a>' % (href(l["slug"]), t(l["t"])) for l in x.get("links", []))
         key = door_img.get(x["slug"])
         doors.append(f'''<article class="door">
 <div class="door__img">{img(key, sizes="(min-width:760px) 50vw, 100vw", flip=False) if key in IMGMETA else ""}</div>
@@ -560,13 +643,19 @@ def build_home(d):
 <p>{t(x["text"])}</p>
 <div class="door__links">{links}</div>
 </article>''')
-    nums = []
+    nums, nums_w = [], 0.0
     for x in w.get("nums", []):
         n = int(x["n"])
         shown = ("{:,}".format(n).replace(",", NB)) if n >= 10000 else str(n)
         suf = "<sup>%s</sup>" % html.escape(x["suf"]) if x.get("suf") else ""
         unit = "<small>%s</small>" % t(x["unit"]) if x.get("unit") else ""
         nums.append('<li><b><span data-count="%d">%s</span>%s%s</b><span>%s</span></li>' % (n, shown, suf, unit, t(x["k"])))
+        # цифра, знак «+» в 0,6 кегля и единица в 0,44 кегля стоят в одну строку без переноса
+        one = lw(shown, track=0.01) + 0.6 * lw(x.get("suf") or "", track=0.01)
+        if x.get("unit"):
+            one += 0.44 * (lw(x["unit"], track=0.03) + 0.14)
+        nums_w = max(nums_w, one)
+    nums_fit = ' style="--lw:%s"' % ("%.2f" % nums_w).rstrip("0").rstrip(".") if nums_w else ""
     steps = "".join("<li><h3>%s</h3><p>%s</p></li>" % (t(x["title"]), t(x["text"])) for x in d.get("steps", []))
     fleet_bul = "".join("<li><span>%s</span></li>" % t(b) for b in fl.get("bullets", []))
     if cfg.get("avito_url"):
@@ -577,7 +666,7 @@ def build_home(d):
 {hero_bg("hero")}
 <div class="wrap hero__in"><div>
 <p class="h1-city">{t(d.get("city", ""))}</p>
-<h1>{head(d["h1"])}</h1>
+<h1{lw_style(head(d["h1"]))}>{head(d["h1"])}</h1>
 <p class="lead">{t(d.get("lead", ""))}</p>
 <ul class="hero__bul">{proof}</ul>
 {cta()}
@@ -589,13 +678,13 @@ def build_home(d):
 <div class="brands__track" aria-hidden="true">{track}{track}</div></div>
 <section class="sec" id="napravleniya"><div class="wrap">
 <div class="sec__head"><p class="eyebrow">Направления</p><h2>{head(d.get("doors_h2", ""))}</h2><p>{t(d.get("doors_intro", ""))}</p></div>
-<div class="doors">{"".join(doors)}</div>
+<div class="doors"{lw_style(*[t(x["title"]) for x in d.get("doors", [])])}>{"".join(doors)}</div>
 </div></section>
 <section class="sec sec--dark" id="masterskaya"><div class="wrap nums">
 <div><div class="sec__head"><p class="eyebrow">{t(w.get("eyebrow", ""))}</p><h2>{head(w.get("h2", ""))}</h2></div>
 <div class="prose">{"".join("<p>%s</p>" % t(p) for p in w.get("paragraphs", []))}
 <p><a class="more" href="{href(w.get("link", {}).get("slug", "o-mastere"))}">{t(w.get("link", {}).get("t", ""))}</a></p></div></div>
-<ul class="nums__grid">{"".join(nums)}</ul>
+<ul class="nums__grid"{nums_fit}>{"".join(nums)}</ul>
 </div></section>
 <section class="sec" id="kak"><div class="wrap">
 <div class="sec__head"><p class="eyebrow">Порядок работы</p><h2>{head(d.get("steps_h2", ""))}</h2></div>
@@ -633,13 +722,15 @@ def build_rows_page(d, key, with_price):
     for i, name in enumerate(order):
         groups = []
         for g in by_dir[name]:
-            rows = "".join('<li><b>%s</b><span>%s</span>%s</li>' % (
-                t(x.get("name")), t(x.get("text") or x.get("note") or ""),
-                '<div class="p">%s</div>' % price(x.get("price")) if with_price else "") for x in g.get(key, []))
+            if with_price:
+                rows = "".join(price_row(x.get("name"), x.get("text") or x.get("note") or "", x.get("price")) for x in g.get(key, []))
+            else:
+                rows = "".join('<li><b>%s</b><span>%s</span></li>' % (
+                    t(x.get("name")), t(x.get("text") or x.get("note") or "")) for x in g.get(key, []))
             link = '<a class="more" href="%s">Подробнее об услуге</a>' % href(g["slug"]) if g.get("slug") in PAGES else ""
             intro = "<p>%s</p>" % t(g["intro"]) if g.get("intro") else ""
-            groups.append('<div class="grp"><div class="grp__h"><h3>%s</h3>%s</div>%s<ul class="rows%s">%s</ul></div>' % (
-                t(g["title"]), link, intro, " rows--price" if with_price else "", rows))
+            groups.append('<div class="grp"><div class="grp__h"%s><h3>%s</h3>%s</div>%s<ul class="rows%s">%s</ul></div>' % (
+                lw_style(t(g["title"]), track=0.01), t(g["title"]), link, intro, " rows--price" if with_price else "", rows))
         out.append('<section class="sec%s" id="d%d"><div class="wrap"><div class="sec__head"><p class="eyebrow">%02d</p><h2>%s</h2></div>%s</div></section>' % (
             " sec--card" if i % 2 else "", i + 1, i + 1, t(name), "".join(groups)))
     n = len(order)
@@ -703,6 +794,7 @@ def page(d, body, kind="page"):
         if "{{" in d.get(f, ""):
             print("WARN placeholder in", f, "of", slug, file=sys.stderr)
     has_ph = 'class="ph' in body
+    h2_fit = lw_style(*re.findall(r"<h2[^>]*>(.*?)</h2>", body, flags=re.S), name="--lw2")
     check = ' <a href="proverka.html">Список вопросов</a>' if "proverka" in PAGES and slug != "proverka" else ""
     draft = ('<div class="draft"><div class="wrap">Черновик. Жёлтое уточнит мастер.%s</div></div>' % check
              if cfg.get("draft") and (has_ph or slug == "proverka") else "")
@@ -758,7 +850,7 @@ def page(d, body, kind="page"):
 <body>
 {draft}
 {header(slug)}
-<main id="main">
+<main id="main"{h2_fit}>
 {body}
 </main>
 {footer(slug)}
