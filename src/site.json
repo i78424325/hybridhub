@@ -1,14 +1,31 @@
 {
-  "brand": "HybridHub",
-  "tagline": "Гибридные батареи и аккумуляторы премиум-авто",
-  "domain": "https://i78424325.github.io/hybridhub",
-  "city": "Москва",
-  "master": "Александр",
-  "phone_display": "+7 913 379-66-66",
-  "phone_tel": "+79133796666",
-  "whatsapp": "79133796666",
-  "address": "{{адрес мастерской}}",
-  "hours": "{{режим работы}}",
-  "avito_url": "",
-  "draft": true
+ "brand": "HybridHub",
+ "tagline": "Гибридные батареи и аккумуляторы премиум-авто",
+ "domain": "https://i78424325.github.io/hybridhub",
+ "city": "Москва",
+ "master": "Александр",
+ "phone_display": "+7 913 379-66-66",
+ "phone_tel": "+79133796666",
+ "whatsapp": "79133796666",
+ "address": "{{адрес мастерской}}",
+ "hours": "{{режим работы}}",
+ "avito_url": "",
+ "draft": false,
+ "noindex": true,
+ "metrika_id": "",
+ "operator": "",
+ "proof": [
+  {
+   "v": "10+",
+   "k": "лет опыта"
+  },
+  {
+   "v": "5000+",
+   "k": "отзывов на Авито"
+  },
+  {
+   "v": "1 год",
+   "k": "гарантия на ВВБ и AGM"
+  }
+ ]
 }

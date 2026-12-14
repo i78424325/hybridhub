@@ -321,7 +321,7 @@ a.card .more{margin-top:6px;font-size:.94rem}
 .kid ul{display:grid;gap:7px}
 .kid li{display:flex;gap:10px;font-size:.97rem;font-weight:500}
 .kid li::before{content:"";flex:none;width:8px;height:8px;margin-top:.55em;background:var(--ok);border-radius:2px}
-.kid__foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:6px;padding-top:16px;border-top:1px solid var(--line)}
+.kid__foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-top:6px;padding-top:16px;border-top:1px solid var(--line)}
 .kid__price{font:500 .78rem/1.4 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .kid__pv{font-weight:700;font-size:.92rem;letter-spacing:0;text-transform:none;color:var(--ink)}
 .pick{display:grid;gap:10px}
@@ -602,6 +602,61 @@ a.card .more{margin-top:6px;font-size:.94rem}
   .steps li{padding-left:58px}
 }
 
+/* ---------- полоса доверия под заголовком: опыт, отзывы, гарантия или выезд ----------
+   Стоит сразу под h1 на каждой странице под рекламу, поэтому видна в первом экране телефона.
+   Кегль цифр общий для трёх ячеек: его задаёт самая длинная цифра (--lw от сборщика). */
+.proof{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:20px;border-top:1px solid var(--ink-line);border-bottom:1px solid var(--ink-line)}
+.proof li{display:grid;gap:7px;align-content:start;min-width:0;padding:13px 8px 12px 13px;border-left:1px solid var(--ink-line)}
+.proof li:first-child{padding-left:0;border-left:0}
+.proof b{--fs:2.15rem;font:900 var(--fs)/.86 var(--f-display);letter-spacing:.01em;text-transform:uppercase;color:#fff;white-space:nowrap}
+.proof b i{font-style:normal;color:var(--hv)}
+.proof li>span{font:500 .64rem/1.3 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted-d)}
+.hero .proof+.lead{margin-top:16px}
+
+/* ---------- быстрый выбор направления на главной: визитка по ссылке из соцсетей ---------- */
+.qp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:22px}
+.qp a{position:relative;display:grid;align-content:start;gap:5px;min-height:70px;padding:12px 36px 12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.16);background:rgba(18,24,30,.82);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:#fff;text-decoration:none;transition:border-color .15s,background .15s}
+.qp a:hover{border-color:var(--hv);background:rgba(255,90,20,.12)}
+.qp a::after{content:"";position:absolute;top:14px;right:13px;width:18px;height:13px;background:var(--hv);clip-path:polygon(0 43%,81% 43%,58% 10%,65% 0,100% 50%,65% 100%,58% 90%,81% 57%,0 57%);transition:transform .2s}
+.qp a:hover::after{transform:translateX(3px)}
+.qp b{--fs:1.6rem;font:900 var(--fs)/.92 var(--f-display);text-transform:uppercase;letter-spacing:.01em}
+.qp a>span{font-size:.8rem;line-height:1.3;color:#b4bec7}
+.hero--home .qp+.proof{margin-top:16px}
+
+/* ---------- плиток бывает меньше четырёх: плитка с ценой появится, когда цену назовёт мастер ---------- */
+.tiles>li:last-child:nth-child(odd){grid-column:1/-1}
+
+/* ---------- чистый режим: место, которое ещё не заполнено («по звонку» вместо цены) ----------
+   В режиме проверки (ссылка с ?proverka) такие места жёлтые, как в черновике. */
+.na{color:var(--muted)}
+.hero .na,.sec--dark .na,.kid__pv .na{color:inherit}
+.rows .p .na{color:var(--muted);font-weight:500}
+.review .na{background:var(--ph);color:#3a2c00;border-radius:4px;padding:0 .3em;border-bottom:1px dashed #8a6d00}
+.review .na:empty::before{content:attr(data-q)}
+
+/* ---------- уведомление о cookies: появляется, только когда на сайте работает Метрика ---------- */
+.cookie{position:fixed;z-index:95;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));bottom:calc(84px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;border-radius:14px;background:var(--ink-2);border:1px solid var(--ink-line);color:#c9d2da;font-size:.8rem;line-height:1.35;box-shadow:0 18px 40px -18px rgba(0,0,0,.8)}
+.cookie p{flex:1;min-width:0}
+.cookie a{color:#fff}
+.cookie button{flex:none;min-height:40px;padding:0 14px;border-radius:10px;border:1.5px solid rgba(255,255,255,.3);background:none;color:#fff;font-weight:600;cursor:pointer}
+@media (min-width:760px){
+  .tiles--3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tiles--2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tiles--1{grid-template-columns:minmax(0,1fr)}
+  .tiles>li:last-child:nth-child(odd){grid-column:auto}
+  .qp{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (min-width:1080px){
+  .proof{margin-top:28px}
+  .proof li{padding:16px 12px 15px 18px}
+  .proof b{--fs:2.9rem}
+  .proof li>span{font-size:.7rem}
+  .hero .proof+.lead{margin-top:22px}
+  /* на компьютере направления есть в верхнем меню, быстрый выбор нужен только там, где меню спрятано */
+  .qp{display:none}
+  .cookie{left:auto;right:24px;bottom:24px;max-width:460px}
+}
+
 /* ---------- ничего не распирает сетку ----------
    У элементов сетки и флекса минимальная ширина по умолчанию равна самому длинному слову.
    Обнуляем её, чтобы текст переносился внутри блока, а не выталкивал его за край. */
@@ -616,6 +671,10 @@ a.card .more{margin-top:6px;font-size:.94rem}
   .hero__in>div:first-child,.sec__head,.lead-box>div,.avito>div+div,.band,.door,.kid__body,.cmp>div,.tiles li,.fact,.grp__h,.nums__grid li{container-type:inline-size}
   .avito>div+div{justify-self:stretch}
   h1,h2,.door__t,.kid h3,.tiles .v,.fact b,.bigtel,.cmp h3,.grp__h h3,.nums__grid b{font-size:min(var(--fs),calc(100cqi/var(--lw,6)))}
+  /* полоса доверия: контейнер вся полоса, ячейка равна трети без отступов, кегль одинаковый у трёх цифр */
+  .proof,.qp a{container-type:inline-size}
+  .proof b{font-size:min(var(--fs),calc((100cqi/3 - 21px)/var(--lw,3)))}
+  .qp b{font-size:min(var(--fs),calc(100cqi/var(--lw,6)))}
 }
 .e404{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
 .e404 .btn{width:100%}

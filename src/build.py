@@ -35,6 +35,14 @@ DOMAIN = cfg["domain"].rstrip("/")
 BASE_PATH = (re.sub(r"^https?://[^/]+", "", DOMAIN) or "") + "/"
 YEAR = datetime.date.today().year
 PREVIEW = False  # переключается в main() на время сборки папки preview/
+# Черновик: незаполненное подсвечено жёлтым, сверху плашка для мастера. Без черновика сайт чистый,
+# его можно показывать по рекламе: незаполненные цены выводятся как «по звонку».
+DRAFT = bool(cfg.get("draft"))
+NOINDEX = bool(cfg.get("noindex", DRAFT))  # закрыть сайт от поисковиков
+# Номер счётчика Яндекс Метрики. Пока пусто, счётчика нет. Как только номер вписан в src/site.json,
+# на всех страницах появляются код счётчика, цели и уведомление о cookies, а в подвале политика.
+YM = re.sub(r"\D", "", str(cfg.get("metrika_id") or ""))
+LEAKS = set()  # пометки {{...}}, которые в чистом режиме попали бы на страницу
 
 
 def asset(name):
@@ -62,13 +70,27 @@ def typo(s):
     return _UNIT.sub(lambda m: m.group(1) + NB, s)
 
 
+def ph_html(q):
+    """То, что нужно уточнить у мастера. В черновике жёлтая пометка. В чистом режиме строки с пометками
+    сборщик не выводит (см. keep), а если пометка всё же попала на страницу, предупреждает при сборке."""
+    if DRAFT:
+        return '<mark class="ph" title="Уточнить у мастера">%s</mark>' % q
+    LEAKS.add(html.unescape(q))
+    return '<span class="na" data-q="%s">%s</span>' % (q, q)
+
+
+def keep(s):
+    """В чистом режиме строку с пометкой {{...}} не показываем: посетитель не должен видеть пустые места."""
+    return DRAFT or not PH.search(str(s or ""))
+
+
 def t(s):
     """Текст для вывода: экранирование, типографика, подсветка того, что нужно уточнить."""
     s = typo(html.escape(str(s or ""), quote=False))
     s = _PHONE.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
     s = _NUMHYPH.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
     s = _RANGE.sub(lambda m: '<span class="nw">%s</span>' % m.group(0), s)
-    return PH.sub(lambda m: '<mark class="ph" title="Уточнить у мастера">%s</mark>' % m.group(1), s)
+    return PH.sub(lambda m: ph_html(m.group(1)), s)
 
 
 def typo_head(s):
@@ -89,7 +111,7 @@ def head(s):
     s = _HYPH.sub(lambda m: '<span class="nw">%s</span>' % m.group(1) if len(m.group(1)) <= 16 else m.group(1), s)
     s = _RANGE.sub(lambda m: m.group(0) if m.group(0).count("-") else '<span class="nw">%s</span>' % m.group(0), s)
     s = re.sub(r"\[(.+?)\]", r"<em>\1</em>", s)
-    return PH.sub(lambda m: '<mark class="ph">%s</mark>' % m.group(1), s)
+    return PH.sub(lambda m: ph_html(m.group(1)), s)
 
 
 def plain(s):
@@ -152,10 +174,14 @@ def is_ph(s):
 
 
 def price(s):
-    """Цена. Пока её нет, вместо длинной жёлтой фразы ставим короткую метку."""
+    """Цена. Пока её нет, в черновике стоит жёлтая метка «уточнить», в чистом режиме «по звонку»:
+    так честно, и посетитель видит, что делать. В режиме проверки (адрес с ?proverka) это место жёлтое."""
     m = PH.fullmatch(str(s or "").strip())
     if m:
-        return '<mark class="ph ph--chip" title="%s">уточнить</mark>' % html.escape(m.group(1), quote=True)
+        q = html.escape(m.group(1), quote=True)
+        if DRAFT:
+            return '<mark class="ph ph--chip" title="%s">уточнить</mark>' % q
+        return '<span class="na" data-q="%s">по звонку</span>' % q
     return t(s)
 
 
@@ -174,6 +200,25 @@ def href(slug):
 
 def page_url(slug):
     return DOMAIN + "/" + ("" if slug == "index" else href(slug))
+
+
+_TR = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
+               "a b v g d e e zh z i y k l m n o p r s t u f h c ch sh sch _ y _ e yu ya".split()))
+
+
+def anchor(name, used):
+    """Якорь раздела из его названия: «Цены» даёт ceny, «Гарантия» garantiya. Нужен для быстрых ссылок
+    в объявлениях Директа: адрес vvb-prius.html#ceny не меняется, если разделы поменять местами."""
+    s = "".join(_TR.get(ch, ch) for ch in str(name).lower()).replace("_", "")
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-") or "razdel"
+    base, k = s, 2
+    while s in used:
+        s, k = "%s-%d" % (base, k), k + 1
+    used.add(s)
+    return s
+
+
+RESERVED_IDS = {"main", "faq", "zayavka", "menu", "lead", "f-name", "f-car", "f-topic", "f-msg", "f-status"}
 
 
 # ---------------------------------------------------------------- структура сайта
@@ -275,8 +320,9 @@ LOGO = ('<span class="logo__mark" aria-hidden="true"><i></i><i></i><i></i><i></i
         '<span class="logo__t">Hybrid<b>Hub</b></span>')
 
 
-def cta(slug=None, cls=""):
-    return (f'<div class="cta-row{cls}">'
+def cta(slug=None, cls="", place=""):
+    where = ' data-place="%s"' % place if place else ""
+    return (f'<div class="cta-row{cls}"{where}>'
             f'<a class="btn btn--hv" href="{TEL}">{ICON["phone"]}Позвонить мастеру</a>'
             f'<a class="btn btn--wa" href="{wa(slug)}" target="_blank" rel="noopener">{ICON["wa"]}Написать в WhatsApp</a>'
             '</div>')
@@ -312,7 +358,7 @@ def header(cur):
             nav.append('<li><a href="%s"%s>%s</a></li>' % (href(s), here(s), n))
     flat = "".join('<a href="%s"%s>%s</a>' % (href(s), here(s), n) for s, n in FLAT)
     return f'''<a class="skip" href="#main">К содержанию</a>
-<header class="hdr">
+<header class="hdr" data-place="header">
 <div class="wrap hdr__in">
 <a class="logo" href="index.html" aria-label="{attr(cfg["brand"])}, на главную">{LOGO}</a>
 <nav class="nav" aria-label="Основное меню"><ul>{"".join(nav)}</ul></nav>
@@ -341,7 +387,8 @@ def footer(cur):
     if not is_ph(cfg.get("hours")):
         extra += '<li><span class="k">Режим работы</span><span class="v">%s</span></li>' % t(cfg["hours"])
     photo = "<span>Фотографии на сайте иллюстративные.</span>" if cfg.get("photo_note", True) else ""
-    return f'''<footer class="ftr">
+    pol = '<span><a href="politika.html">Политика конфиденциальности</a></span>' if "politika" in PAGES else ""
+    return f'''<footer class="ftr" data-place="footer">
 <div class="wrap">
 <div class="ftr__g">
 <div><a class="logo" href="index.html">{LOGO}</a>
@@ -357,10 +404,10 @@ def footer(cur):
 <div class="ftr__b"><span>© {YEAR} {t(cfg["brand"])}. Информация на сайте не является публичной офертой. Точную стоимость называем после диагностики.</span>
 <span>Вскрытие автомобилей и изготовление ключей только для владельцев, по документам.</span>
 <span>Названия марок автомобилей принадлежат их владельцам и указаны, чтобы было понятно, с какими машинами мы работаем.</span>
-{photo}</div>
+{photo}{pol}</div>
 </div>
 </footer>
-<div class="bar">
+<div class="bar" data-place="bar">
 <a class="btn btn--hv" href="{TEL}">{ICON["phone"]}Позвонить</a>
 <a class="btn btn--wa" href="{wa(cur)}" target="_blank" rel="noopener">{ICON["wa"]}WhatsApp</a>
 </div>
@@ -377,7 +424,7 @@ def lead_form(slug):
         extra += '<li><span class="k">Режим работы</span><span class="v">%s</span></li>' % t(cfg["hours"])
     extra = '<ul class="contact-list">%s</ul>' % extra if extra else ""
     return f'''<div class="hazard" aria-hidden="true"></div>
-<section class="sec sec--dark lead" id="zayavka">
+<section class="sec sec--dark lead" id="zayavka" data-place="lead">
 <div class="wrap lead-box">
 <div>
 <span class="eyebrow">Связаться с мастером</span>
@@ -389,10 +436,10 @@ def lead_form(slug):
 </div>
 <form class="form" id="lead" data-wa="{attr(cfg["whatsapp"])}" novalidate>
 <p class="form__t">Или опишите задачу здесь</p>
-<label for="f-name">Как к вам обращаться<input id="f-name" name="name" autocomplete="name" placeholder="Имя"></label>
-<label for="f-car">Автомобиль<input id="f-car" name="car" placeholder="Например, BMW X5 2020"></label>
+<label for="f-name">Как к вам обращаться<input id="f-name" class="ym-disable-keys" name="name" autocomplete="name" placeholder="Имя"></label>
+<label for="f-car">Автомобиль<input id="f-car" class="ym-disable-keys" name="car" placeholder="Например, BMW X5 2020"></label>
 <label for="f-topic">Что нужно<select id="f-topic" name="topic">{opts}</select></label>
-<label for="f-msg">Что происходит<textarea id="f-msg" name="msg" placeholder="Например: три недели стояла на паркинге и не открывается"></textarea></label>
+<label for="f-msg">Что происходит<textarea id="f-msg" class="ym-disable-keys" name="msg" placeholder="Например: три недели стояла на паркинге и не открывается"></textarea></label>
 <button class="btn btn--wa btn--wide" type="submit">{ICON["wa"]}Отправить в WhatsApp</button>
 <small id="f-status" role="status">Откроется WhatsApp с готовым сообщением. Больше данные никуда не уходят.</small>
 </form>
@@ -418,12 +465,30 @@ def hero_bg(key, eager=True):
 
 
 def tiles(items, kv=("v", "k")):
+    # в чистом режиме плитку без значения (цена ещё не известна) не показываем; плиток может быть от 1 до 4
+    items = [x for x in (items or []) if keep(x.get(kv[0])) and keep(x.get(kv[1]))]
     if not items:
         return ""
     vals = [price(x[kv[0]]) for x in items]
-    lis = "".join('<li><span class="v">%s</span><span class="k">%s</span></li>' % (v, t(x[kv[1]])) for v, x in zip(vals, items))
-    fit = lw_style(*[v for v in vals if 'class="ph' not in v], track=0.01)
-    return '<div class="wrap"><ul class="tiles"%s>%s</ul></div>' % (fit, lis)
+    # ширину слова считаем для каждой плитки: плитки бывают разной ширины (цена на телефоне во всю строку),
+    # и длинное «по договорённости» не должно уменьшать цифры в соседних плитках
+    lis = "".join('<li%s><span class="v">%s</span><span class="k">%s</span></li>' % (
+        lw_style(v, track=0.01) if 'class="ph' not in v else "", v, t(x[kv[1]])) for v, x in zip(vals, items))
+    n = len(items)
+    return '<div class="wrap"><ul class="tiles%s">%s</ul></div>' % ("" if n == 4 else " tiles--%d" % n, lis)
+
+
+def proof(d=None):
+    """Полоса доверия сразу под заголовком: опыт, отзывы и третий факт страницы (гарантия или выезд).
+    Она попадает в первый экран телефона, поэтому с неё начинается каждая страница под рекламу.
+    Первые два факта общие (src/site.json, поле proof), третий страница может заменить полем proof3."""
+    items = list(cfg.get("proof", []))
+    if d and d.get("proof3"):
+        items = items[:2] + [d["proof3"]]
+    if not items:
+        return ""
+    lis = "".join('<li><b>%s</b><span>%s</span></li>' % (t(x["v"]).replace("+", "<i>+</i>"), t(x["k"])) for x in items)
+    return '<ul class="proof"%s>%s</ul>' % (lw_style(*[x["v"] for x in items], track=0.01, whole=True), lis)
 
 
 HS = [92, 95, 90, 94, 96, 91, 93, 95, 89, 94, 92, 96, 90, 93, 95, 91, 54, 94, 92, 96, 90, 93, 95, 89, 94, 91, 95, 92]
@@ -435,20 +500,22 @@ def ornament():
     return '<svg class="hero__orn" viewBox="0 0 552 100" preserveAspectRatio="none" aria-hidden="true">%s</svg>' % bars
 
 
-def hero(d, tiles_html="", plain_hero=False):
+def hero(d, tiles_html="", plain_hero=False, trust=False):
     slug = d["slug"]
     key = None if plain_hero else IMG.get(slug)
     has = key in IMGMETA
-    bul = "".join("<li><span>%s</span></li>" % t(b) for b in d.get("hero_bullets", []))
+    # пункты под заголовком повторяют плитки, поэтому выводим их только на страницах без плиток
+    bul = "" if tiles_html else "".join("<li><span>%s</span></li>" % t(b) for b in d.get("hero_bullets", []) if keep(b))
     eyebrow = '<p class="eyebrow">%s</p>' % t(d["eyebrow"]) if d.get("eyebrow") else ""
     # на странице контактов номер виден сразу, текстом: на телефоне кнопки первого экрана убраны в нижнюю панель
     tel = '<a class="bigtel bigtel--hero" href="%s">%s</a>' % (TEL, t(cfg["phone_display"])) if slug == "kontakty" else ""
-    return f'''<section class="hero{" hero--img" if has else " hero--plain"}">
+    return f'''<section class="hero{" hero--img" if has else " hero--plain"}" data-place="hero">
 {hero_bg(key) if has else ornament()}
 <div class="wrap hero__in hero__in--one"><div>
 {crumbs(slug)}
 {eyebrow}
 <h1{lw_style(head(d["h1"]))}>{head(d["h1"])}</h1>
+{proof(d) if trust else ""}
 <p class="lead">{t(d.get("lead", ""))}</p>
 {tel}
 {'<ul class="hero__bul">%s</ul>' % bul if bul else ""}
@@ -512,8 +579,10 @@ def render_sections(d):
     out, toc = [], []
     light = 0  # 0 бумага, 1 белый
     slug = d["slug"]
+    used = set(RESERVED_IDS)
     for i, s in enumerate(d.get("sections", [])):
-        ty, sid = s.get("type"), "s%d" % (i + 1)
+        ty = s.get("type")
+        sid = anchor(s["nav"], used) if s.get("nav") else "s%d" % (i + 1)
         if s.get("nav"):
             toc.append((sid, s["nav"]))
         if ty == "callout":
@@ -536,10 +605,10 @@ def render_sections(d):
                 # длинное пусть переносится, тогда считаем только самый длинный кусок
                 fit = lw_style(val, track=0.01, whole=lw(val, track=0.01, whole=True) <= 8)
                 fact = '<div class="fact"%s><b>%s</b><span>%s</span></div>' % (fit, val, t(s["fact"].get("label")))
-            body = '<div class="prose">%s%s</div>' % ("".join("<p>%s</p>" % t(p) for p in s.get("paragraphs", [])), fact)
+            body = '<div class="prose">%s%s</div>' % ("".join("<p>%s</p>" % t(p) for p in s.get("paragraphs", []) if keep(p)), fact)
             out.append('<section class="sec%s" id="%s"><div class="wrap split">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         elif ty == "list":
-            body = '<ul class="checks">%s</ul>' % "".join("<li><span>%s</span></li>" % t(v) for v in s.get("items", []))
+            body = '<ul class="checks">%s</ul>' % "".join("<li><span>%s</span></li>" % t(v) for v in s.get("items", []) if keep(v))
             out.append('<section class="sec%s" id="%s"><div class="wrap split">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         elif ty == "cards":
             n = len(s.get("items", []))
@@ -563,7 +632,7 @@ def render_sections(d):
         elif ty == "prices":
             rows = "".join(price_row(x.get("name"), x.get("note"), x.get("price")) for x in s.get("items", []))
             note = '<p class="note">%s</p>' % t(s["note"]) if s.get("note") else ""
-            body = '<div><ul class="rows rows--price">%s</ul>%s%s</div>' % (rows, note, cta(slug, " cta-row--light"))
+            body = '<div><ul class="rows rows--price">%s</ul>%s%s</div>' % (rows, note, cta(slug, " cta-row--light", "prices"))
             out.append('<section class="sec%s" id="%s"><div class="wrap split">%s%s</div></section>' % (bg, sid, sec_head(s), body))
         else:
             print("WARN unknown section type:", ty, "in", slug, file=sys.stderr)
@@ -593,7 +662,14 @@ def build_service(d):
         secs = secs[:first_end] + widget + secs[first_end:]
     faq_bg = " sec--card" if light else ""
     rel_bg = "" if light else " sec--card"
-    body = (hero(d, tiles(d.get("summary"), kv=("v", "k"))) + tocbar(toc) + secs + extra
+    if slug == "proverka":  # кнопка, которая включает жёлтую подсветку незаполненного на всём сайте
+        extra = ('<section class="sec sec--tight"><div class="wrap"><div class="callout"><h3>Посмотреть на сайте</h3>'
+                 '<p>%s</p><p><a class="more" href="index.html?proverka">Включить режим проверки</a></p></div></div></section>') % t(
+            "В режиме проверки места, которые ещё нужно заполнить, подсвечены жёлтым на всех страницах. "
+            "Выключается ссылкой в жёлтой плашке сверху.")
+        secs = extra + secs
+        extra = ""
+    body = (hero(d, tiles(d.get("summary"), kv=("v", "k")), trust=slug in TOPIC) + tocbar(toc) + secs + extra
             + faq_block(d.get("faq"), faq_bg) + related(d, rel_bg) + lead_form(slug))
     kind = "service" if slug in TOPIC else "page"
     return page(d, body, kind)
@@ -618,7 +694,7 @@ def build_hub(d):
     sits = "".join('<a href="%s"><b>%s</b><span>%s</span></a>' % (href(s["slug"]), t(s["q"]), t(s["a"]))
                    for s in d.get("situations", []) if s.get("slug") in PAGES)
     about = d.get("about", {})
-    body = f'''{hero(d, tiles(d.get("facts")))}
+    body = f'''{hero(d, tiles(d.get("facts")), trust=True)}
 <section class="sec" id="uslugi"><div class="wrap">
 <div class="sec__head"><p class="eyebrow">{t(NAMES[slug])}</p><h2>{head(HUB_H2.get(slug, "Услуги направления"))}</h2></div>
 <div class="kids"{kids_fit}>{"".join(kids)}</div>
@@ -629,7 +705,7 @@ def build_hub(d):
 </div></section>
 <section class="sec" id="o-napravlenii"><div class="wrap split">
 <div class="sec__head"><h2>{head(about.get("h2", ""))}</h2></div>
-<div class="prose">{"".join("<p>%s</p>" % t(p) for p in about.get("paragraphs", []))}</div>
+<div class="prose">{"".join("<p>%s</p>" % t(p) for p in about.get("paragraphs", []) if keep(p))}</div>
 </div></section>
 {faq_block(d.get("faq"), " sec--card")}
 {lead_form(slug)}'''
@@ -638,7 +714,12 @@ def build_hub(d):
 
 def build_home(d):
     w, fl, av, ab = d.get("workshop", {}), d.get("fleet", {}), d.get("avito", {}), d.get("about", {})
-    proof = "".join("<li><span>%s</span></li>" % t(x) for x in d.get("proof", []))
+    # быстрый выбор направления: главная работает как визитка по ссылке из соцсетей
+    def nohyph(s):  # «премиум-авто» в узкой плитке не рвём по дефису
+        return _HYPH.sub(lambda m: '<span class="nw">%s</span>' % m.group(1) if len(m.group(1)) <= 14 else m.group(1), s)
+    quick = "".join('<a href="%s"><b>%s</b><span>%s</span></a>' % (href(x["slug"]), t(x.get("short_title") or x["title"]), nohyph(t(x.get("short", ""))))
+                    for x in d.get("doors", []))
+    quick_fit = lw_style(*[t(x.get("short_title") or x["title"]) for x in d.get("doors", [])])
     brands = d.get("brands", [])
     track = "".join('<span%s>%s</span><i></i>' % (' class="on"' if i % 2 == 0 else "", html.escape(b)) for i, b in enumerate(brands))
     door_img = {"gibridy": "hybrid", "akkumulyatory": "agm", "vskrytie-i-klyuchi": "keyhand", "vyezdnaya-pomoshch": "mobile"}
@@ -668,17 +749,22 @@ def build_home(d):
     nums_fit = ' style="--lw:%s"' % ("%.2f" % nums_w).rstrip("0").rstrip(".") if nums_w else ""
     steps = "".join("<li><h3>%s</h3><p>%s</p></li>" % (t(x["title"]), t(x["text"])) for x in d.get("steps", []))
     fleet_bul = "".join("<li><span>%s</span></li>" % t(b) for b in fl.get("bullets", []))
+    av_text = av.get("text", "")
     if cfg.get("avito_url"):
         avito_btn = '<a class="btn btn--line" href="%s" target="_blank" rel="noopener">%s</a>' % (attr(cfg["avito_url"]), t(av.get("cta")))
-    else:
+    elif DRAFT:
         avito_btn = '<p><mark class="ph">Сюда встанет ссылка на профиль Авито и 3 настоящих отзыва</mark></p>'
-    body = f'''<section class="hero hero--home{" hero--img" if "hero" in IMGMETA else ""}">
+    else:  # ссылки на профиль пока нет: не обещаем «их можно прочитать»
+        avito_btn = '<span class="na" data-q="ссылка на профиль Авито"></span>'
+        av_text = av.get("text_nolink") or av_text
+    body = f'''<section class="hero hero--home{" hero--img" if "hero" in IMGMETA else ""}" data-place="hero">
 {hero_bg("hero")}
 <div class="wrap hero__in"><div>
 <p class="h1-city">{t(d.get("city", ""))}</p>
 <h1{lw_style(head(d["h1"]))}>{head(d["h1"])}</h1>
+<nav class="qp" aria-label="Направления"{quick_fit}>{quick}</nav>
+{proof()}
 <p class="lead">{t(d.get("lead", ""))}</p>
-<ul class="hero__bul">{proof}</ul>
 {cta()}
 </div>
 {pack()}
@@ -692,7 +778,7 @@ def build_home(d):
 </div></section>
 <section class="sec sec--dark" id="masterskaya"><div class="wrap nums">
 <div><div class="sec__head"><p class="eyebrow">{t(w.get("eyebrow", ""))}</p><h2>{head(w.get("h2", ""))}</h2></div>
-<div class="prose">{"".join("<p>%s</p>" % t(p) for p in w.get("paragraphs", []))}
+<div class="prose">{"".join("<p>%s</p>" % t(p) for p in w.get("paragraphs", []) if keep(p))}
 <p><a class="more" href="{href(w.get("link", {}).get("slug", "o-mastere"))}">{t(w.get("link", {}).get("t", ""))}</a></p></div></div>
 <ul class="nums__grid"{nums_fit}>{"".join(nums)}</ul>
 </div></section>
@@ -708,11 +794,11 @@ def build_home(d):
 </div></section>
 <section class="sec sec--card" id="otzyvy"><div class="wrap avito">
 <div class="avito__big" aria-hidden="true">{t(av.get("big", ""))}</div>
-<div><h2><span class="sr">{t(av.get("big", ""))} </span>{head(av.get("h2", ""))}</h2><p>{t(av.get("text", ""))}</p>{avito_btn}</div>
+<div><h2><span class="sr">{t(av.get("big", ""))} </span>{head(av.get("h2", ""))}</h2><p>{t(av_text)}</p>{avito_btn}</div>
 </div></section>
 <section class="sec" id="o-nas"><div class="wrap split">
 <div class="sec__head"><h2>{head(ab.get("h2", ""))}</h2></div>
-<div class="prose">{"".join("<p>%s</p>" % t(p) for p in ab.get("paragraphs", []))}</div>
+<div class="prose">{"".join("<p>%s</p>" % t(p) for p in ab.get("paragraphs", []) if keep(p))}</div>
 </div></section>
 {faq_block(d.get("faq"), " sec--card")}
 {lead_form("index")}'''
@@ -727,7 +813,8 @@ def build_rows_page(d, key, with_price):
             by_dir[g["dir"]] = []
             order.append(g["dir"])
         by_dir[g["dir"]].append(g)
-    toc = [("d%d" % (i + 1), name) for i, name in enumerate(order)]
+    used = set(RESERVED_IDS)
+    toc = [(anchor(name, used), name) for name in order]
     out = []
     for i, name in enumerate(order):
         groups = []
@@ -741,15 +828,15 @@ def build_rows_page(d, key, with_price):
             intro = "<p>%s</p>" % t(g["intro"]) if g.get("intro") else ""
             groups.append('<div class="grp"><div class="grp__h"%s><h3>%s</h3>%s</div>%s<ul class="rows%s">%s</ul></div>' % (
                 lw_style(t(g["title"]), track=0.01), t(g["title"]), link, intro, " rows--price" if with_price else "", rows))
-        out.append('<section class="sec%s" id="d%d"><div class="wrap"><div class="sec__head"><p class="eyebrow">%02d</p><h2>%s</h2></div>%s</div></section>' % (
-            " sec--card" if i % 2 else "", i + 1, i + 1, t(name), "".join(groups)))
+        out.append('<section class="sec%s" id="%s"><div class="wrap"><div class="sec__head"><p class="eyebrow">%02d</p><h2>%s</h2></div>%s</div></section>' % (
+            " sec--card" if i % 2 else "", toc[i][0], i + 1, t(name), "".join(groups)))
     n = len(order)
     notes = ""
     if d.get("notes"):
         notes = ('<section class="sec%s"><div class="wrap split"><div class="sec__head"><h2>%s</h2></div>'
                  '<ul class="checks">%s</ul></div></section>') % (" sec--card" if n % 2 else "", head("Из чего складывается цена"), "".join("<li><span>%s</span></li>" % t(x) for x in d["notes"]))
         n += 1
-    body = hero(d, plain_hero=True) + tocbar(toc) + "".join(out) + notes + faq_block(d.get("faq"), " sec--card" if n % 2 else "") + lead_form(d["slug"])
+    body = hero(d, plain_hero=True, trust=True) + tocbar(toc) + "".join(out) + notes + faq_block(d.get("faq"), " sec--card" if n % 2 else "") + lead_form(d["slug"])
     return page(d, body)
 
 
@@ -797,6 +884,27 @@ GFONTS = ("https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:w
           "&family=JetBrains+Mono:wght@500;700&display=swap")
 
 
+METRIKA = ('''<script>
+(function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};m[i].l=1*new Date();
+for(var j=0;j<document.scripts.length;j++){if(document.scripts[j].src===r){return;}}
+k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})
+(window,document,"script","https://mc.yandex.ru/metrika/tag.js?id=%(id)s","ym");
+ym(%(id)s,"init",{ssr:true,webvisor:true,clickmap:true,accurateTrackBounce:true,trackLinks:true});
+</script>
+''')
+
+
+def metrika_head():
+    """Код счётчика Яндекс Метрики. Его нет, пока в src/site.json пустое поле metrika_id, и нет в превью."""
+    return METRIKA % {"id": YM} if YM and not PREVIEW else ""
+
+
+def metrika_body():
+    if not YM or PREVIEW:
+        return ""
+    return '<noscript><div><img src="https://mc.yandex.ru/watch/%s" style="position:absolute;left:-9999px" alt=""></div></noscript>\n' % YM
+
+
 def page(d, body, kind="page"):
     slug = d["slug"]
     url = page_url(slug)
@@ -807,7 +915,7 @@ def page(d, body, kind="page"):
     h2_fit = lw_style(*re.findall(r"<h2[^>]*>(.*?)</h2>", body, flags=re.S), name="--lw2")
     check = ' <a href="proverka.html">Список вопросов</a>' if "proverka" in PAGES and slug != "proverka" else ""
     draft = ('<div class="draft"><div class="wrap">Черновик. Жёлтое уточнит мастер.%s</div></div>' % check
-             if cfg.get("draft") and (has_ph or slug == "proverka") else "")
+             if DRAFT and (has_ph or slug == "proverka") else "")
     key = IMG.get(slug)
     preload = ""
     if key in IMGMETA and kind != "plain" and slug not in ("uslugi", "ceny", "kontakty"):
@@ -824,11 +932,11 @@ def page(d, body, kind="page"):
                  '<link rel="preload" href="assets/fonts/golos-cyrillic.woff2" as="font" type="font/woff2" crossorigin>\n'
                  '<link rel="stylesheet" href="%s">' % asset("fonts.css"))
         search, robots = "", ""
-    if slug == "proverka" or cfg.get("draft"):
-        # пока сайт в черновике, поисковикам его не показываем: в текстах ещё есть жёлтые пометки
+    if slug in ("proverka", "politika") or NOINDEX:
+        # пока сайт закрыт (поле noindex в src/site.json), поисковикам его не показываем; на рекламу это не влияет
         robots = '<meta name="robots" content="noindex">\n'
     return f'''<!DOCTYPE html>
-<html lang="ru">
+<html lang="ru"{' data-ym="%s"' % YM if YM and not PREVIEW else ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -856,9 +964,9 @@ def page(d, body, kind="page"):
 <link rel="stylesheet" href="{asset("site.css")}">
 <script>document.documentElement.className="js"</script>
 <script type="application/ld+json">{jsonld(d, kind)}</script>
-</head>
+{metrika_head()}</head>
 <body>
-{draft}
+{metrika_body()}{draft}
 {header(slug)}
 <main id="main"{h2_fit}>
 {body}
@@ -881,10 +989,18 @@ def load():
         PAGES[d["slug"]] = d
     NAMES.update(dict(HUBS))
     NAMES.update(dict(FLAT))
-    if not cfg.get("draft"):
-        PAGES.pop("proverka", None)  # служебная страница нужна только в черновике
+    if cfg.get("proverka") is False:
+        PAGES.pop("proverka", None)  # служебная страница для мастера; в меню её нет, поисковикам закрыта
     if "proverka" in PAGES:
         NAMES["proverka"] = "Проверка перед запуском"
+    if not YM:
+        PAGES.pop("politika", None)  # политика нужна, когда на сайте работает счётчик Метрики
+    if "politika" in PAGES:
+        NAMES["politika"] = "Политика конфиденциальности"
+        op = str(cfg.get("operator") or "").strip() or "{{кто оператор: ФИО или название ИП и ИНН}}"
+        for sec in PAGES["politika"].get("sections", []):
+            for key in ("paragraphs", "items"):
+                sec[key] = [x.replace("$operator", op).replace("$phone", cfg["phone_display"]) for x in sec.get(key, [])]
     for slug, name in HUBS:
         kids = [(c["slug"], c["title"]) for c in PAGES.get(slug, {}).get("children", [])]
         DIRS.append((slug, name, kids))
@@ -917,7 +1033,7 @@ def build_all(out, preview):
         else:
             html_out = build_service(d)
         (out / href(slug)).write_text(html_out, encoding="utf-8")
-        if slug != "proverka":
+        if slug not in ("proverka", "politika"):
             urls.append(page_url(slug))
     if preview:
         return
@@ -976,7 +1092,14 @@ def main():
     load()
     build_all(ROOT / "docs", preview=False)
     build_all(ROOT / "preview", preview=True)
-    print("built %d pages -> docs/ and preview/%s" % (len(PAGES), " (черновик: есть служебная страница proverka.html)" if "proverka" in PAGES else ""))
+    if LEAKS:
+        print("WARN в чистом режиме на страницы попали пометки:", sorted(LEAKS), file=sys.stderr)
+    if YM and not cfg.get("operator"):
+        print("WARN Метрика включена, а в src/site.json не заполнено поле operator для политики", file=sys.stderr)
+    mode = "черновик" if DRAFT else "чистый режим для рекламы"
+    extra = ", служебная страница proverka.html" if "proverka" in PAGES else ""
+    ym = ", Метрика %s" % YM if YM else ", Метрики нет (metrika_id пустой)"
+    print("built %d pages -> docs/ and preview/ (%s%s%s)" % (len(PAGES), mode, extra, ym))
 
 
 if __name__ == "__main__":
