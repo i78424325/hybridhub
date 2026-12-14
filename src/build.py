@@ -15,6 +15,7 @@
 Нужен только Python 3, сторонних библиотек нет.
 """
 import datetime
+import hashlib
 import html
 import json
 import pathlib
@@ -34,6 +35,15 @@ DOMAIN = cfg["domain"].rstrip("/")
 BASE_PATH = (re.sub(r"^https?://[^/]+", "", DOMAIN) or "") + "/"
 YEAR = datetime.date.today().year
 PREVIEW = False  # переключается в main() на время сборки папки preview/
+
+
+def asset(name):
+    """Адрес стилей или скрипта с меткой версии. Метка меняется вместе с файлом, поэтому после обновления
+    сайта телефон не подставит старые стили из кэша к новой странице."""
+    if PREVIEW:
+        return "assets/" + name
+    return "assets/%s?v=%s" % (name, hashlib.md5((SRC / "assets" / name).read_bytes()).hexdigest()[:8])
+
 
 # ---------------------------------------------------------------- текст
 PH = re.compile(r"\{\{(.+?)\}\}")
@@ -354,7 +364,7 @@ def footer(cur):
 <a class="btn btn--hv" href="{TEL}">{ICON["phone"]}Позвонить</a>
 <a class="btn btn--wa" href="{wa(cur)}" target="_blank" rel="noopener">{ICON["wa"]}WhatsApp</a>
 </div>
-<script src="assets/site.js" defer></script>'''
+<script src="{asset("site.js")}" defer></script>'''
 
 
 def lead_form(slug):
@@ -812,7 +822,7 @@ def page(d, body, kind="page"):
     else:
         fonts = ('<link rel="preload" href="assets/fonts/sofia-xcond-cyrillic.woff2" as="font" type="font/woff2" crossorigin>\n'
                  '<link rel="preload" href="assets/fonts/golos-cyrillic.woff2" as="font" type="font/woff2" crossorigin>\n'
-                 '<link rel="stylesheet" href="assets/fonts.css">')
+                 '<link rel="stylesheet" href="%s">' % asset("fonts.css"))
         search, robots = "", ""
     if slug == "proverka" or cfg.get("draft"):
         # пока сайт в черновике, поисковикам его не показываем: в текстах ещё есть жёлтые пометки
@@ -843,7 +853,7 @@ def page(d, body, kind="page"):
 <meta name="format-detection" content="telephone=no">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 {preload}{fonts}
-<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="{asset("site.css")}">
 <script>document.documentElement.className="js"</script>
 <script type="application/ld+json">{jsonld(d, kind)}</script>
 </head>
