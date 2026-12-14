@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://i78424325.github.io/hybridhub/sitemap.xml
